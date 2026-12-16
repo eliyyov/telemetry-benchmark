@@ -1,18 +1,20 @@
-# OTel Collector arm — canonical benchmark config. Pair with vector.yaml.
+# Agent OTel Collector — config benchmark kanonik. Pasangkan dengan vector.yaml.
 #
-# Equal work: parse JSON, apply the six operations below, discard. Equal durability:
-# start_at: beginning, no file_storage, no checkpoint/disk buffer. No batching on
-# either arm. Operation 0 (processed) is a benchmark marker, not a production field.
+# Beban setara: parse JSON, jalankan enam operasi di bawah, lalu discard.
+# Durabilitas setara: start_at: beginning, tanpa file_storage, tanpa
+# checkpoint/disk buffer. Tanpa batching di kedua agent. Operasi 0 (processed)
+# adalah penanda benchmark, bukan field produksi.
 #
-# Engines express the same operations differently; statement count and memory cost
-# are measurements, not tuning choices. Do not add batching, checkpoints, or
-# file_storage to one arm only.
+# Kedua agent mengekspresikan operasi yang sama dengan cara berbeda; jumlah
+# statement dan biaya memori adalah hasil pengukuran, bukan pilihan tuning.
+# Jangan tambahkan batching, checkpoint, atau file_storage hanya pada satu agent.
 #
-# Disclosed asymmetries: Vector scrapes internal_metrics every 5 s; OTel is pulled
-# every 15 s. OTel filelog adds log.file.name; Vector keeps file metadata outside
-# the event. Excluded: http.request.referrer (not in semconv) and
-# http.response.body.size (Development-only). Transform v2; data before 2026-10-18
-# is not comparable. Keep both configs from one commit. See README.md.
+# Asimetri yang diungkap: Vector scrape internal_metrics setiap 5 s; OTel
+# di-pull setiap 15 s. Receiver filelog OTel menambahkan log.file.name;
+# Vector menyimpan metadata file di luar event. Dikecualikan:
+# http.request.referrer (tidak ada di semconv) dan http.response.body.size
+# (hanya Development). Transform v2; data sebelum 2026-10-18 tidak dapat
+# dibandingkan. Gunakan kedua config dari commit yang sama. Lihat README.md.
 receivers:
   file_log:
     include: [/logs/bench.log]
@@ -23,22 +25,22 @@ receivers:
     scrapers: {cpu: {}, memory: {}, disk: {}, network: {}, filesystem: {}, load: {}}
 processors:
   transform/enrich:
-    # error_mode stays at the default (propagate); the corpus is valid JSON.
+    # error_mode tetap default (propagate); corpus adalah JSON valid.
     log_statements:
       - context: log
         statements:
-          # Lift parsed fields into attributes; body keeps the original line.
-          # This copy is extra work for OTel, not a tuning choice.
+          # Angkat field hasil parse ke attributes; body menyimpan baris asli.
+          # Penyalinan ini kerja tambahan OTel, bukan pilihan tuning.
           - merge_maps(attributes, ParseJSON(body), "upsert")
 
-          # (0) instrumentation marker only - not a production attribute
+          # (0) penanda instrumentasi saja - bukan atribut produksi
           - set(attributes["processed"], true)
 
-          # (1) event time: CLF datetime -> UnixNano; drop the original field.
+          # (1) waktu event: datetime CLF -> UnixNano; hapus field aslinya.
           - set(time_unix_nano, UnixNano(Time(attributes["datetime"], "%d/%b/%Y:%H:%M:%S %z")))
           - delete_key(attributes, "datetime")
 
-          # (2) HTTP status class -> severity (RFC 9110 §15); mapping is a study decision.
+          # (2) kelas status HTTP -> severity (RFC 9110 §15); pemetaan adalah keputusan studi.
           #     SeverityNumber 17 = ERROR, 13 = WARN, 9 = INFO.
           - set(severity_text, "ERROR") where Int(attributes["status"]) >= 500
           - set(severity_text, "WARN")  where Int(attributes["status"]) >= 400 and Int(attributes["status"]) < 500
@@ -47,27 +49,27 @@ processors:
           - set(severity_number, SEVERITY_NUMBER_WARN)  where Int(attributes["status"]) >= 400 and Int(attributes["status"]) < 500
           - set(severity_number, SEVERITY_NUMBER_INFO)  where Int(attributes["status"]) < 400
 
-          # (3) Stable semconv renames. OTTL has no rename, so each is set +
-          #     delete_key. request -> url.path is exact: 0 of 5,000 records
-          #     contain "?".
+          # (3) Rename semconv Stable. OTTL tidak punya rename, jadi tiap rename
+          #     adalah set + delete_key. request -> url.path eksak: 0 dari 5.000
+          #     record memuat "?".
           - set(attributes["http.request.method"], attributes["method"])
           - delete_key(attributes, "method")
           - set(attributes["url.path"], attributes["request"])
           - delete_key(attributes, "request")
           - set(attributes["http.response.status_code"], attributes["status"])
           - delete_key(attributes, "status")
-          # Registry wants the version alone: "HTTP/2.0" -> "2.0".
+          # Registry menginginkan versi saja: "HTTP/2.0" -> "2.0".
           - set(attributes["network.protocol.version"], Substring(attributes["protocol"], 5, 3))
           - delete_key(attributes, "protocol")
 
-          # (4) host is the client in CLF-style access logs.
+          # (4) host adalah client pada access log gaya CLF.
           - set(attributes["client.address"], attributes["host"])
           - delete_key(attributes, "host")
 
-          # (5) data minimisation: drop user identity.
+          # (5) minimisasi data: hapus identitas user.
           - delete_key(attributes, "user-identifier")
 
-          # (6) static context; per record here so both arms pay the same work.
+          # (6) konteks statis; diterapkan per record agar kedua agent membayar kerja sama.
           - set(attributes["deployment.environment.name"], "production")
           - set(attributes["service.name"], "bench")
 exporters:
